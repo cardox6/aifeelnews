@@ -59,7 +59,10 @@ tier.
 
 ```bash
 # Cloud NL eval of the production model: 1,067 sentiment units, inside the
-# 5,000/month free tier. See evals/README.md.
+# 5,000/month free tier. See evals/README.md. The app config needs a DB URL
+# to import; nothing is written to it.
+export ENV=test DATABASE_URL=sqlite:///eval.db GOOGLE_CLOUD_PROJECT="$PROJECT"
+gcloud auth application-default login
 python -m evals.run_eval score --provider gcp_nl --dry-run
 python -m evals.run_eval score --provider gcp_nl --yes
 python -m evals.run_eval report
@@ -91,7 +94,7 @@ export PGPASSWORD="$(gcloud secrets versions access latest --secret=aifeelnews-d
 psql "host=127.0.0.1 port=5434 user=aifeelnews dbname=aifeelnews" -Atc "
   SELECT relname || ',' || n_live_tup FROM pg_stat_user_tables ORDER BY relname" \
   > "$BACKUP_DIR/cloudsql_rowcounts_estimate.csv"
-for t in articles sources entities article_entities article_categories sentiment_analyses crawl_jobs users bookmarks; do
+for t in articles sources entities article_entities article_categories sentiment_analyses crawl_jobs article_contents users bookmarks alembic_version; do
   echo "$t,$(psql "host=127.0.0.1 port=5434 user=aifeelnews dbname=aifeelnews" -Atc "SELECT count(*) FROM $t")"
 done > "$BACKUP_DIR/cloudsql_rowcounts.csv"
 
@@ -117,6 +120,7 @@ bq query --use_legacy_sql=false --format=csv \
   > "$BACKUP_DIR/bigquery_rowcounts.csv"
 
 export BUCKET="gs://$PROJECT-archive-$(date +%s)"
+echo "$BUCKET" > "$BACKUP_DIR/bucket.txt"   # step 4a may run in another shell
 gcloud storage buckets create "$BUCKET" --location="$REGION" --uniform-bucket-level-access
 
 for t in $(bq ls --format=json "$PROJECT:$DATASET" | python -c "import json,sys;[print(x['tableReference']['tableId']) for x in json.load(sys.stdin)]"); do
@@ -141,11 +145,14 @@ drive or a private cloud folder). Never put it in this repository.
 A backup counts as one only after it has been restored.
 
 ```bash
-# Restore the dump into a throwaway local Postgres 14 and compare counts.
-docker run -d --name restore-check -e POSTGRES_PASSWORD=check -p 5440:5432 postgres:14
-sleep 5
+# Restore the dump into a throwaway local Postgres and compare counts. Use
+# the same major version as the pg_dump that wrote it (16): an older
+# pg_restore rejects a newer archive format.
+docker run -d --name restore-check -e POSTGRES_PASSWORD=check -p 5440:5432 postgres:16
+until docker exec restore-check pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
 docker exec -i restore-check createdb -U postgres aifeelnews
-docker exec -i restore-check pg_restore -U postgres -d aifeelnews --no-owner < "$BACKUP_DIR/aifeelnews.dump"
+docker exec -i restore-check pg_restore -U postgres -d aifeelnews --no-owner --exit-on-error \
+  < "$BACKUP_DIR/aifeelnews.dump" && echo "restore OK"
 for t in $(cut -d, -f1 "$BACKUP_DIR/cloudsql_rowcounts.csv"); do
   echo "$t,$(docker exec restore-check psql -U postgres -d aifeelnews -Atc "SELECT count(*) FROM $t")"
 done > "$BACKUP_DIR/restored_rowcounts.csv"
@@ -184,7 +191,7 @@ account that Terraform will delete.
 ```bash
 gcloud run services delete aifeelnews-web --region="$REGION" --quiet
 gcloud run jobs list --region="$REGION"   # delete any listed with: gcloud run jobs delete NAME --region="$REGION"
-gcloud storage rm -r "$BUCKET"            # the temporary export bucket
+gcloud storage rm -r "$(cat "$BACKUP_DIR/bucket.txt")"   # the temporary export bucket
 ```
 
 ### 4b. `terraform destroy`
@@ -199,10 +206,19 @@ cd infra
 terraform init
 terraform state list        # should list ~40 resources; empty means wrong folder/machine
 
-# Cloud SQL has deletion_protection = true. Turn it off in main.tf
-# (google_sql_database_instance.main → deletion_protection = false), then
-# apply only that change:
-terraform apply -var-file=envs/prod.tfvars -target=google_sql_database_instance.main
+# Two kinds of resource refuse to be destroyed while protected:
+#  - Cloud SQL: main.tf sets deletion_protection = true on
+#    google_sql_database_instance.main. Change it to false.
+#  - BigQuery tables: in provider 5.x, google_bigquery_table has
+#    deletion_protection = true by default. Add deletion_protection = false
+#    to sentiment_events, ingestion_events, entity_events and category_events.
+# Apply only those changes, so nothing else moves yet:
+terraform apply -var-file=envs/prod.tfvars \
+  -target=google_sql_database_instance.main \
+  -target=google_bigquery_table.sentiment_events \
+  -target=google_bigquery_table.ingestion_events \
+  -target=google_bigquery_table.entity_events \
+  -target=google_bigquery_table.category_events
 
 # BigQuery: delete the dataset contents Terraform didn't create, if any.
 bq ls "$PROJECT:$DATASET"

@@ -36,8 +36,8 @@ Why these numbers:
   it into a measured objective.
 - **2 (coverage):** a free-tier pipeline can lose some articles to
   `robots.txt` blocks and paywalls. Those count as valid misses. At the
-  roughly 150 Cloud NL calls a day budgeted in `COST_AND_SCALABILITY.md`,
-  95% allows about 7 misses a day.
+  ~75 articles a day in `COST_AND_SCALABILITY.md`, 95% allows about 4
+  misses a day, or roughly 100 over the 28-day window.
 - **4 (validity) is a gate, not a budget.** An out-of-range score must
   never reach the feed. The crawl worker now rejects it, so the SLO tracks
   how often the gate fires, not whether bad data is tolerated.

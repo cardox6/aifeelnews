@@ -10,7 +10,7 @@ Dataset: NewsMTSC rw, Hamborg dev/test split (commit 6b838e0), test split (803 t
 |---|---:|---:|---|---:|---:|
 | VADER (demo + fallback) | ±0.05 | 0.513 | 0.478–0.549 | 0.277 | 0.516 |
 | VADER (demo + fallback), threshold tuned on dev | ±0.30 | 0.530 | 0.494–0.566 | 0.295 | 0.540 |
-| *Ceiling for any one-label-per-sentence model* | – | 0.974 | – | – | 0.973 |
+| *Majority-label oracle (one label per sentence)* | – | 0.974 | – | – | 0.973 |
 
 Thesis conditions on the same split, for comparison:
 

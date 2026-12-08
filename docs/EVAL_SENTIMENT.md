@@ -40,7 +40,7 @@ exists to make that choice.
 | **Cloud NL (production)** | ±0.25 | *pending your run, see below* | |
 | VADER, the app's demo/fallback path | ±0.05 | **0.513** [0.478–0.549] | 0.277 |
 | VADER, cut tuned on dev | ±0.30 | 0.530 [0.494–0.566] | 0.295 |
-| *Ceiling for any one-label-per-sentence model* | – | 0.974 | – |
+| *Majority-label oracle: best one-label-per-sentence output* | – | ≈ 0.974 | – |
 | Thesis: fine-tuned RoBERTa-base | – | 0.837 [0.809–0.862] | 0.758 |
 | Thesis: GPT-5.6 Terra, 5-shot | – | 0.821 [0.794–0.848] | 0.726 |
 | Thesis: Claude Sonnet 5, 0-shot | – | 0.790 [0.759–0.820] | 0.687 |
@@ -49,7 +49,7 @@ exists to make that choice.
 **The pipeline reproduces the thesis exactly.** The app's VADER path gives
 the same prediction as the thesis VADER run on **803 of 803** rows. That
 checks the loader, the label mapping and the metrics before any new number
-is trusted. The upper CI bound differs in the third decimal because a
+is trusted. The lower CI bound differs in the third decimal because a
 different random-number generator draws the resamples.
 
 **Tuning VADER's cut does not help.** The best dev cut (±0.30) adds 1.7
@@ -83,9 +83,9 @@ Confusion matrix (rows are gold, columns are predictions):
 
 **What surprised me.** I expected the gap between document-level and
 target-level sentiment to explain most of the error. It doesn't. A perfect
-model that outputs one label per sentence could still reach macro F1 0.974
-on this test set, because mixed-target sentences are rare. Almost all of
-the 0.46 gap to that ceiling comes from the lexicon misreading news
+model that outputs one label per sentence (each sentence's majority gold
+label) still reaches macro F1 ≈ 0.974 on this test set, because
+mixed-target sentences are rare. Almost all of the 0.46 gap to that oracle comes from the lexicon misreading news
 language, not from the task framing. In production the framing matters
 more, because Cloud NL scored a whole article body, often with many people
 in it, while NewsMTSC labels single sentences.
@@ -127,7 +127,7 @@ refute them:
 
 ## Limits
 
-- **English only.** NewsMTSC has no German. A quarter of the seed is German
+- **English only.** NewsMTSC has no German. A third of the seed (25 of 75 articles) is German
   and remains unmeasured.
 - **Domain shift.** NewsMTSC is US political news. The app's feeds also
   cover business, sport and science.

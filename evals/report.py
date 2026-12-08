@@ -210,7 +210,7 @@ def to_markdown(rep: Dict) -> str:
             )
     ceil = rep["sentence_level_ceiling"]
     md.append(
-        f"| *Ceiling for any one-label-per-sentence model* | – | {ceil['macro_f1']:.3f} | – | – "
+        f"| *Majority-label oracle (one label per sentence)* | – | {ceil['macro_f1']:.3f} | – | – "
         f"| {ceil['accuracy']:.3f} |"
     )
     md += ["", "Thesis conditions on the same split, for comparison:", ""]
