@@ -72,7 +72,7 @@ def score_split(examples: Sequence[Example], scorer: Scorer, out: Path) -> None:
             }
         )
     with out.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS)
+        writer = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
