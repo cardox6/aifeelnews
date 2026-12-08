@@ -35,6 +35,54 @@ cd frontend && cp .env.example .env && npm install && npm run dev   # http://loc
 
 [Development Setup](#development-setup) covers the Compose services, the bare-metal path and the full ingestion pipeline.
 
+## Quality and evaluation
+
+The sentiment label on every card came from a model nobody had measured, so
+I measured it.
+
+- **[Sentiment eval](docs/EVAL_SENTIMENT.md):** the shipped models scored on
+  NewsMTSC, the benchmark from my thesis, with macro F1, confusion matrices,
+  failure modes and a direct comparison to the thesis models. The app's
+  VADER path reproduces the thesis run on 803 of 803 rows (macro F1 0.513,
+  against 0.837 for fine-tuned RoBERTa). Code and how to rerun it:
+  [`evals/`](evals/README.md).
+- **Data-quality checks at ingestion:** encoding repair (`&nbsp;`, `&#8212;`,
+  mojibake such as `PrÃ¤sident`) and counted checks for empty bodies,
+  duplicates, language mismatches and out-of-range scores. Nothing is
+  dropped silently: each run logs its counters, and `GET /metrics` reports
+  a `data_quality` summary.
+- **[Quality SQL](docs/QUALITY_SQL.md):** sentiment drift per source, the
+  failed and unscored share, ingestion latency, and Cloud NL cost per 1,000
+  articles, for BigQuery and for the local Postgres demo.
+- **[SLIs, SLOs and alerts](docs/QUALITY_SLOS.md)** I would run this pipeline
+  on.
+- **[Retirement runbook](docs/retirement.md):** back up, verify, tear down,
+  and confirm billing has stopped.
+
+### What I'd do differently at production scale
+
+- **Measure the model before shipping it, and on every change.** Keep a
+  versioned golden set from our own EN and DE feeds, and fail CI when macro
+  F1 drops by more than its confidence interval. The eval here came after
+  launch, and it showed the provisional label agreed with the final one on
+  only 32% of articles.
+- **Treat the threshold as part of the model.** The ±0.25 Cloud NL cut was
+  never tuned, and it labelled 62% of sampled articles neutral. I'd store the
+  raw score and model version with each label and tune the cut on labelled
+  dev data.
+- **Use a target-dependent model where the question is about people.** For
+  "how is X covered?", the thesis shows fine-tuned models beat document
+  sentiment by a wide margin, and they need no per-call API fee.
+- **Make cost a monitored metric.** Calls per article and cost per 1,000
+  articles belong on the dashboard with an alert. A retry bug once billed
+  some articles many times over before anyone noticed.
+- **Contracts at the ingestion boundary.** Validate the schema and encoding
+  of each feed, and send rejected rows to a dead-letter table so every drop
+  can be explained per article, not only as a count.
+- **Remote Terraform state and one deploy path.** Cloud Run was deployed by
+  CI while the rest lived in Terraform, which makes teardown a two-step
+  job. I'd put everything in IaC with state in a locked GCS backend.
+
 ## Architecture
 
 ### Cloud Infrastructure (GCP + Firebase)
@@ -251,6 +299,10 @@ npm test                          # Unit tests (Vitest + Testing Library)
 | [Cost & Scalability](docs/COST_AND_SCALABILITY.md) | Monthly breakdown, scaling analysis, cost projections |
 | [Threat Model](docs/THREAT_MODEL.md) | STRIDE per component (web, DB, auth, scheduler, CI/CD, ingestion) |
 | [Security Measures](docs/SECURITY_MEASURES.md) | Implemented controls catalogued by layer with code citations |
+| [Sentiment Eval](docs/EVAL_SENTIMENT.md) | Shipped sentiment models vs. NewsMTSC ground truth and the thesis models |
+| [Quality SQL](docs/QUALITY_SQL.md) | Drift, failure share, latency and cost queries (BigQuery + Postgres) |
+| [Quality SLOs](docs/QUALITY_SLOS.md) | Proposed SLIs, SLOs and alerting for the pipeline |
+| [Retirement Runbook](docs/retirement.md) | Backup, verification, teardown order and billing check |
 
 ## Key Design Decisions
 
