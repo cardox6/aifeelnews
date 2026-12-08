@@ -101,3 +101,6 @@ infra/.terraform.lock.hcl
 
 # Assessment module descriptions (private, not part of the project)
 .github/mods/
+
+# Offline eval: NewsMTSC payloads contain publisher sentences
+evals/data/
