@@ -14,8 +14,10 @@ Nothing in this repository runs them.
 
 The order matters. Freeze writes first. Then back up, verify the backup,
 and only then delete anything. **Deleting a Cloud SQL instance also deletes
-its automated backups**, so the dump in step 2 is the only copy that
-survives.
+its automated backups**, unless you opt into a
+[final or retained backup](https://cloud.google.com/sql/docs/postgres/backup-recovery/final-backup),
+which keeps billing for storage. Terraform doesn't opt in, so the dump in
+step 2 is the only copy that survives.
 
 Commands are bash (Git Bash or WSL on Windows). Set these once:
 
