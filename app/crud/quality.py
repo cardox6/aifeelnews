@@ -8,13 +8,17 @@ BigQuery in docs/QUALITY_SQL.md.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import logging
+import time
+from typing import Any, Dict, Optional
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.article import Article
 from app.models.sentiment_analysis import SentimentAnalysis
+
+logger = logging.getLogger(__name__)
 
 # Substrings that only appear in text that clean_text would have repaired.
 # A lone "Â" is left out on purpose: it is rare but legitimate in names.
@@ -100,3 +104,30 @@ def data_quality_summary(db: Session) -> Dict[str, Any]:
         "no_analysis_record": no_analysis_record,
         "scored_by_provider": scored_by_provider,
     }
+
+
+# /metrics is public (rate-limited per IP), so the scans above run at most
+# once per TTL per process instead of on every request.
+_cache: Dict[str, Any] = {}
+
+
+def cached_data_quality_summary(
+    db: Session, ttl_seconds: float = 300, now: Optional[float] = None
+) -> Dict[str, Any]:
+    """``data_quality_summary`` with a per-process TTL cache.
+
+    A failure returns an error marker instead of raising, so a slow or
+    broken quality query never takes down /metrics (which the deploy
+    pipeline uses as a health gate).
+    """
+    now = time.monotonic() if now is None else now
+    cached_at = _cache.get("at")
+    if cached_at is not None and now - cached_at < ttl_seconds:
+        return _cache["value"]  # type: ignore[no-any-return]
+    try:
+        value = data_quality_summary(db)
+    except Exception:
+        logger.error("data quality summary failed", exc_info=True)
+        return {"error": "data quality summary unavailable"}
+    _cache.update(at=now, value=value)
+    return value

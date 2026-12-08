@@ -76,3 +76,33 @@ def test_summary_on_empty_database(test_db: Any) -> None:
     assert s["articles"] == 0
     assert s["no_analysis_record"] == 0
     assert s["scored_by_provider"] == {}
+
+
+def test_cached_summary_reuses_the_result_within_the_ttl(test_db: Any) -> None:
+    from app.crud import quality
+
+    quality._cache.clear()
+    first = quality.cached_data_quality_summary(test_db, ttl_seconds=300, now=1000.0)
+    test_db.add(Source(id=1, name="bbc"))
+    test_db.add(_article(1))
+    test_db.commit()
+    # Within the TTL the cached numbers are served: /metrics is public and
+    # must not run these scans on every request.
+    assert quality.cached_data_quality_summary(test_db, 300, now=1200.0) == first
+    assert (
+        quality.cached_data_quality_summary(test_db, 300, now=1400.0)["articles"] == 1
+    )
+
+
+def test_cached_summary_degrades_instead_of_failing(monkeypatch: Any) -> None:
+    from app.crud import quality
+
+    quality._cache.clear()
+
+    def boom(_db: Any) -> dict:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(quality, "data_quality_summary", boom)
+    assert quality.cached_data_quality_summary(None, now=1.0) == {
+        "error": "data quality summary unavailable"
+    }

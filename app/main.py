@@ -267,14 +267,14 @@ def metrics(request: Request) -> dict[str, Any]:
             )
         }
 
-        from app.crud.quality import data_quality_summary
+        from app.crud.quality import cached_data_quality_summary
 
         return {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "articles": {"total": article_count, "sources": source_count},
             "crawl_jobs": {"total": crawl_total, "by_status": crawl_by_status},
             "sentiment": {"analyzed": sentiment_total, "by_label": sentiment_by_label},
-            "data_quality": data_quality_summary(db),
+            "data_quality": cached_data_quality_summary(db),
             "database": {"status": "connected"},
         }
     except Exception as e:
