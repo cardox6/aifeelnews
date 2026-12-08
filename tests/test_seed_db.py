@@ -302,3 +302,14 @@ def test_seed_enrichment_is_idempotent(test_db, enriched_seed_file):
     assert test_db.query(Entity).count() == 1
     assert test_db.query(ArticleEntity).count() == 2
     assert test_db.query(ArticleCategory).count() == 1
+
+
+def test_seed_loader_cleans_html_entities_in_bundled_text(test_db, seed_payload):
+    """The bundled seed has raw entities such as "&#8212;" in some RSS
+    descriptions. The loader runs the same clean_text as ingestion, so the
+    demo shows "—", not the entity."""
+    seed_database(test_db)
+    for article in test_db.query(Article).all():
+        for text in (article.title, article.description):
+            assert "&#" not in (text or "")
+            assert "&nbsp;" not in (text or "")

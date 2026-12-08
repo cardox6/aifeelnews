@@ -43,6 +43,7 @@ from app.models.article_entity import ArticleEntity
 from app.models.crawl_job import CrawlJob, CrawlStatus
 from app.models.entity import Entity
 from app.models.source import Source
+from app.utils.text_cleaning import clean_text
 
 DEFAULT_SEED_PATH = Path(__file__).resolve().parent / "seed_data.json"
 
@@ -281,8 +282,10 @@ def seed_database(
 
         published_at = _parse_published_at(art["published_at"]) + date_offset
         article = Article(
-            title=art["title"],
-            description=art["description"],
+            # Same repair as live ingestion (normalize_articles), so the demo
+            # never shows raw "&#8212;" entities from the RSS descriptions.
+            title=clean_text(art["title"]),
+            description=clean_text(art["description"]),
             url=url,
             image_url=art["image_url"],
             published_at=published_at,
