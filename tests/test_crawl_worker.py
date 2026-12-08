@@ -241,3 +241,86 @@ def test_skips_gcp_nl_reanalysis_when_already_analyzed(
         .count()
         == 1
     )
+
+
+def test_extract_article_text_repairs_encoding_glitches() -> None:
+    """Crawled bodies go through clean_text before storage and Cloud NL."""
+    html = (
+        "<html><body><article>"
+        + "Der Pr&auml;sident sprach&nbsp;am Montag. Itâ€™s a long day. " * 5
+        + "</article></body></html>"
+    )
+    text = crawl_worker.extract_article_text(html, "https://example.com/x")
+    assert text is not None
+    assert "Präsident sprach am Montag" in text
+    assert "It’s a long day" in text
+    assert " " not in text
+
+
+def test_out_of_range_gcp_score_falls_back_to_vader(
+    test_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Cloud NL score outside [-1, 1] is rejected, logged and replaced.
+
+    The article is still scored, but by the VADER fallback, so the bad value
+    never reaches the feed and the row is visible as a fallback in SQL.
+    """
+    from datetime import datetime, timezone
+
+    from app.models.article import Article
+    from app.models.crawl_job import CrawlJob
+    from app.models.sentiment_analysis import SentimentAnalysis
+    from app.models.source import Source
+    from app.utils.gcp_nlp import AnnotateTextResult
+
+    monkeypatch.setenv("SENTIMENT_PROVIDER", "GCP_NL")
+    test_db.add(Source(id=1, name="bbc"))
+    test_db.flush()
+    article = Article(
+        source_id=1,
+        title="Out of range",
+        url="https://example.com/oor",
+        language="en",
+        published_at=datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc),
+    )
+    test_db.add(article)
+    test_db.flush()
+    job = CrawlJob(article_id=article.id, status=CrawlStatus.PENDING)
+    test_db.add(job)
+    test_db.commit()
+
+    monkeypatch.setattr(
+        crawl_worker, "check_robots_compliance", lambda _url: {"allowed": True}
+    )
+    monkeypatch.setattr(crawl_worker, "respect_crawl_delay", lambda *_a: True)
+
+    class _Resp:
+        status_code = 200
+        text = "<html><body>a wonderful, happy result</body></html>"
+        content = b"x" * 100
+
+        def raise_for_status(self) -> None:
+            pass
+
+    monkeypatch.setattr(crawl_worker.requests, "get", lambda *_a, **_kw: _Resp())
+    monkeypatch.setattr(
+        crawl_worker,
+        "extract_article_text",
+        lambda *_a, **_kw: "a wonderful, happy result",
+    )
+
+    import app.utils.sentiment as _sentiment_mod
+
+    monkeypatch.setattr(
+        _sentiment_mod,
+        "annotate_text_gcp_nl",
+        lambda *_a, **_kw: AnnotateTextResult(
+            sentiment_label="positive", sentiment_score=3.0, sentiment_magnitude=1.0
+        ),
+    )
+
+    assert crawl_worker.crawl_article(job, test_db) is True
+    analysis = test_db.query(SentimentAnalysis).filter_by(article_id=article.id).one()
+    assert analysis.provider == "VADER"
+    assert -1.0 <= analysis.score <= 1.0
+    assert -1.0 <= article.sentiment_score <= 1.0

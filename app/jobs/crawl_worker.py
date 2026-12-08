@@ -27,12 +27,14 @@ from app.models.article_content import ArticleContent
 from app.models.crawl_job import CrawlJob, CrawlStatus
 from app.models.sentiment_analysis import SentimentAnalysis
 from app.utils.logging import setup_logging
+from app.utils.quality import score_in_range
 from app.utils.robots import (
     check_robots_compliance,
     get_domain_from_url,
     respect_crawl_delay,
 )
 from app.utils.sentiment import analyze_sentiment
+from app.utils.text_cleaning import clean_text
 from app.utils.ttl import calculate_content_expiry
 
 # Use the central structured-logging setup so standalone worker runs
@@ -100,7 +102,9 @@ def extract_article_text(html_content: str, url: str) -> Optional[str]:
             # Remove excessive whitespace
             lines = article_text.split("\n")
             cleaned_lines = [line.strip() for line in lines if line.strip()]
-            article_text = "\n".join(cleaned_lines)
+            # Decode leftover entities, repair mojibake and normalise spaces
+            # so storage, search and the Cloud NL input all see clean text.
+            article_text = clean_text("\n".join(cleaned_lines))
 
             # Limit length (for data minimisation)
             if len(article_text) > 5000:  # We'll truncate to 1024 for storage
@@ -293,6 +297,17 @@ def crawl_article(crawl_job: CrawlJob, db: Session) -> bool:
         if provider == "GCP_NL":
             # Single annotateText call: sentiment + entities + categories
             result = annotate_text_gcp_nl(article_text, language=article_language)
+
+            # Quality gate: a score outside [-1, 1] means a broken response or
+            # a model change. Never store it; log it under a fixed key so a
+            # log-based metric can count it, then use the VADER fallback.
+            if result is not None and not score_in_range(result.sentiment_score):
+                logger.warning(
+                    "quality_check=score_out_of_range article_id=%s score=%r",
+                    article.id,
+                    result.sentiment_score,
+                )
+                result = None
 
             if result is not None:
                 sentiment_label = result.sentiment_label

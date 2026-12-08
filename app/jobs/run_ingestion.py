@@ -11,6 +11,7 @@ from app.jobs.fetch_from_mediastack import fetch_all_sources
 from app.jobs.ingest_articles import ingest_articles
 from app.jobs.normalize_articles import normalize_articles
 from app.utils.logging import setup_logging
+from app.utils.quality import QualityReport
 
 # Use the central structured-logging setup so standalone job runs emit
 # the same Cloud-Logging-friendly JSON as the web app.
@@ -37,7 +38,17 @@ def run_ingestion(include_crawling: bool = True, max_crawl_jobs: int = 5) -> Non
 
     # Step 2: Normalize article data
     logging.info("🔄 Normalizing article data...")
-    norm = normalize_articles(raw)
+    quality = QualityReport()
+    norm = normalize_articles(raw, report=quality)
+    # One structured line per run with every quality counter. A log-based
+    # metric on event="ingestion_quality" can chart and alert on these
+    # without a new table (see docs/QUALITY_SLOS.md).
+    logging.info(
+        "ingestion_quality",
+        extra={
+            "json_fields": {"event": "ingestion_quality", **quality.as_log_fields()}
+        },
+    )
 
     # Step 3: Ingest articles into database
     logging.info("💾 Ingesting articles into database...")

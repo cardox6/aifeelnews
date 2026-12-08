@@ -33,7 +33,14 @@ class CloudJsonFormatter(logging.Formatter):
         if record.exc_info and record.exc_info[0] is not None:
             log_entry["exception"] = self.formatException(record.exc_info)
 
-        return json.dumps(log_entry)
+        # Callers can attach queryable fields with extra={"json_fields": {...}}.
+        # They land in jsonPayload, where log-based metrics can read them.
+        # Core keys win, so a field cannot change the severity or message.
+        fields = getattr(record, "json_fields", None)
+        if isinstance(fields, dict):
+            log_entry = {**fields, **log_entry}
+
+        return json.dumps(log_entry, default=str)
 
 
 def setup_logging() -> None:

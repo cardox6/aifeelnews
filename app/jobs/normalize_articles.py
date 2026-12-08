@@ -4,7 +4,9 @@ from urllib.parse import urlparse, urlunparse
 
 from dateutil import parser
 
+from app.utils.quality import QualityReport, guess_language
 from app.utils.sentiment import provisional_sentiment
+from app.utils.text_cleaning import clean_text, has_text_artifacts
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +31,29 @@ def _clamp(value: Optional[str], limit: int) -> Optional[str]:
     return value[:limit]
 
 
-def normalize_articles(raw: List[Dict]) -> List[Dict]:
+def normalize_articles(
+    raw: List[Dict], report: Optional[QualityReport] = None
+) -> List[Dict]:
+    """Clean, validate and dedupe raw Mediastack records.
+
+    Every dropped row is counted in ``report`` with the reason, and so are
+    rows kept with a warning (repaired text, language mismatch, duplicate
+    title). Pass a report to read the counts; one is created otherwise.
+    """
+    report = report if report is not None else QualityReport()
     seen = set()
+    seen_titles = set()
     out = []
     for item in raw:
-        title = item.get("title", "").strip()
-        desc = item.get("description", "").strip()
+        report.add("received")
+        raw_title = item.get("title") or ""
+        raw_desc = item.get("description") or ""
+        repaired = has_text_artifacts(raw_title) or has_text_artifacts(raw_desc)
+        title = clean_text(raw_title)
+        desc = clean_text(raw_desc)
         orig_url = item.get("url")
         if not title or not desc or not orig_url:
+            report.add("empty_body", orig_url)
             continue
 
         # canonical URL: drop query & fragment
@@ -45,6 +62,7 @@ def normalize_articles(raw: List[Dict]) -> List[Dict]:
 
         key = (canon, item["source_name"])
         if key in seen:
+            report.add("duplicate_url", canon)
             continue
         seen.add(key)
 
@@ -56,6 +74,7 @@ def normalize_articles(raw: List[Dict]) -> List[Dict]:
         raw_published = item.get("published_at")
         if not isinstance(raw_published, str):
             logger.warning("Skipping article %s: missing published_at", canon)
+            report.add("bad_published_at", canon)
             continue
         try:
             published = parser.isoparse(raw_published)
@@ -63,18 +82,32 @@ def normalize_articles(raw: List[Dict]) -> List[Dict]:
             logger.warning(
                 "Skipping article %s: unparseable published_at: %s", canon, e
             )
+            report.add("bad_published_at", canon)
             continue
 
         # Drop records whose identity fields exceed the column limits rather
         # than truncate them (truncating a URL would break the dedup contract).
         if len(title) > _TITLE_MAX or len(canon) > _URL_MAX:
             logger.warning("Skipping article %s: title/url exceeds column limit", canon)
+            report.add("over_length", canon)
             continue
+
+        # Kept-with-warning checks: the row is still useful, but the count
+        # tells us when a feed starts sending something odd.
+        if repaired:
+            report.add("text_repaired", canon)
+        title_key = (item["source_name"], title.lower())
+        if title_key in seen_titles:
+            report.add("duplicate_title", canon)
+        seen_titles.add(title_key)
 
         # Provisional sentiment via free VADER (never the metered GCP NL API):
         # the crawl worker's annotateText overwrites these fields with the
         # authoritative result, so calling GCP NL here too would double the spend.
         language = _clamp(item.get("language"), _LANGUAGE_MAX)
+        guessed = guess_language(f"{title} {desc}")
+        if language and guessed and guessed != language:
+            report.add("language_mismatch", canon)
         label, score = provisional_sentiment(
             f"{title} {desc}", language=language or "en"
         )
@@ -96,4 +129,5 @@ def normalize_articles(raw: List[Dict]) -> List[Dict]:
                 "sentiment_score": score,
             }
         )
+        report.add("accepted")
     return out
