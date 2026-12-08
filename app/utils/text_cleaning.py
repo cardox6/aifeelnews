@@ -28,15 +28,31 @@ _CONT = "".join(
 _LEAD = "".join(bytes([b]).decode("cp1252") for b in range(0xC2, 0xF5))
 _MOJIBAKE = re.compile(f"[{re.escape(_LEAD)}][{re.escape(_CONT)}]{{1,3}}")
 _ENTITY = re.compile(r"&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);")
-_SPACES = re.compile(r"[\s   ​﻿]+")
+_SPACES = re.compile(r"[\s\u00a0\u2007\u202f]+")
+_ZERO_WIDTH = re.compile(r"[\u200b\ufeff]")
+
+
+def _plausible(ch: str) -> bool:
+    """True for what real mojibake decodes to: Latin letters and punctuation.
+
+    Without this check, correct text such as "Spaß“" or "SPÖ“" also forms a
+    valid UTF-8 byte pair when re-encoded, and would be "repaired" into an
+    unrelated script (NKo, Hebrew, CJK).
+    """
+    return "\u0080" <= ch <= "\u024f" or "\u2000" <= ch <= "\u20cf"
+
+
+def _decode_run(run: str) -> Optional[str]:
+    """The repaired text for one suspicious run, or None to leave it alone."""
+    try:
+        fixed = run.encode("cp1252").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return None
+    return fixed if all(_plausible(c) for c in fixed) else None
 
 
 def _repair_run(match: re.Match[str]) -> str:
-    run = match.group(0)
-    try:
-        return run.encode("cp1252").decode("utf-8")
-    except (UnicodeEncodeError, UnicodeDecodeError):
-        return run
+    return _decode_run(match.group(0)) or match.group(0)
 
 
 @overload
@@ -54,6 +70,7 @@ def clean_text(text: Optional[str]) -> Optional[str]:
             break
         text = unescaped
     text = _MOJIBAKE.sub(_repair_run, text)
+    text = _ZERO_WIDTH.sub("", text)
     return _SPACES.sub(" ", text).strip()
 
 
@@ -61,4 +78,5 @@ def has_text_artifacts(text: Optional[str]) -> bool:
     """True if ``clean_text`` would change more than whitespace."""
     if not text:
         return False
-    return bool(_ENTITY.search(text) or _MOJIBAKE.search(text) or " " in text)
+    mojibake = any(_decode_run(m.group(0)) for m in _MOJIBAKE.finditer(text))
+    return bool(_ENTITY.search(text) or mojibake or "\u00a0" in text)

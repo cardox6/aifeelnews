@@ -15,7 +15,7 @@ from app.utils.text_cleaning import clean_text, has_text_artifacts
         # Double-escaped: &amp;nbsp; must not survive as a literal "&nbsp;"
         ("A&amp;nbsp;B", "A B"),
         # A real non-breaking space character becomes a normal space
-        ("10 000 Euro", "10 000 Euro"),
+        ("10\u00a0000 Euro", "10 000 Euro"),
         # UTF-8 read as Latin-1 / cp1252 (mojibake)
         ("PrÃ¤sident", "Präsident"),
         ("Itâ€™s fine", "It’s fine"),
@@ -49,3 +49,28 @@ def test_has_text_artifacts_flags_what_clean_text_would_fix() -> None:
     assert has_text_artifacts("PrÃ¤sident")
     assert has_text_artifacts("x &#8212; y")
     assert not has_text_artifacts("Präsident — fine")
+
+
+@pytest.mark.parametrize(
+    "good",
+    [
+        "„Das ist ein großer Spaß“",
+        "Gruß”",
+        "Spaß…",
+        "Der Fluß—Weg",
+        "Die SPÖ fordert",
+        "SPÖ“",
+        "« C'est la vérité »",
+        "Café – neu",
+    ],
+)
+def test_clean_text_keeps_sharp_s_and_umlauts_before_punctuation(good: str) -> None:
+    # Regression (code review): "ß"/"Ö"/"é" followed by a quote, dash or
+    # ellipsis is a valid UTF-8 lead + continuation pair when re-encoded as
+    # cp1252, and used to be "repaired" into unrelated scripts.
+    assert clean_text(good) == " ".join(good.split())
+    assert not has_text_artifacts(good)
+
+
+def test_clean_text_removes_zero_width_space_without_splitting_words() -> None:
+    assert clean_text("Bundes\u200bregierung") == "Bundesregierung"

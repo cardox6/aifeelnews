@@ -254,7 +254,7 @@ def test_extract_article_text_repairs_encoding_glitches() -> None:
     assert text is not None
     assert "Präsident sprach am Montag" in text
     assert "It’s a long day" in text
-    assert " " not in text
+    assert "\u00a0" not in text
 
 
 def test_out_of_range_gcp_score_falls_back_to_vader(
