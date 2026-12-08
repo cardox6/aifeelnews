@@ -36,41 +36,67 @@ def estimate_units(examples: Sequence[Example]) -> int:
     return sum(max(1, math.ceil(len(s) / 1000)) for s in unique.values())
 
 
-def _load_existing(out: Path) -> Dict[str, Tuple[str, str]]:
-    if not out.exists():
+CACHE_FIELDS = ["cluster", "score", "magnitude"]
+
+
+def _cache_path(out: Path) -> Path:
+    return out.parent / "cache" / out.name
+
+
+def _load_scores(path: Path) -> Dict[str, Tuple[str, str]]:
+    if not path.exists():
         return {}
-    with out.open(encoding="utf-8", newline="") as f:
+    with path.open(encoding="utf-8", newline="") as f:
         return {r["cluster"]: (r["score"], r["magnitude"]) for r in csv.DictReader(f)}
 
 
 def score_split(examples: Sequence[Example], scorer: Scorer, out: Path) -> None:
-    """Score each unique sentence once and write one row per target.
+    """Score each unique sentence once and write one row per target to ``out``.
 
-    Rows already in ``out`` are reused, so a run that stops halfway (quota,
-    network) resumes without re-billing. The sentence text is never written.
+    Every new score is appended to a per-sentence cache (``results/cache/``)
+    and flushed before the next API call. A run that crashes halfway (quota,
+    network, Ctrl-C) therefore keeps what it paid for, and a rerun, with or
+    without ``--limit``, only scores sentences missing from the cache. The
+    sentence text is never written.
     """
-    done = _load_existing(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    rows: List[Dict[str, str]] = []
-    for i, e in enumerate(examples, start=1):
-        if e.cluster not in done:
+    cache = _cache_path(out)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    # Earlier runs (before the cache existed) are reused too.
+    done = {**_load_scores(out), **_load_scores(cache)}
+    new_file = not cache.exists()
+    with cache.open("a", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=CACHE_FIELDS, lineterminator="\n")
+        if new_file:
+            writer.writeheader()
+        for i, e in enumerate(examples, start=1):
+            if e.cluster in done:
+                continue
             score, magnitude = scorer(e.sentence)
             done[e.cluster] = (
                 repr(score),
                 "" if magnitude is None else repr(magnitude),
             )
+            writer.writerow(
+                {
+                    "cluster": e.cluster,
+                    "score": done[e.cluster][0],
+                    "magnitude": done[e.cluster][1],
+                }
+            )
+            f.flush()
             if i % 100 == 0:
                 print(f"  scored {i}/{len(examples)}")
-        score_s, mag_s = done[e.cluster]
-        rows.append(
-            {
-                "id": e.id,
-                "cluster": e.cluster,
-                "y_true": e.label,
-                "score": score_s,
-                "magnitude": mag_s,
-            }
-        )
+
+    rows = [
+        {
+            "id": e.id,
+            "cluster": e.cluster,
+            "y_true": e.label,
+            "score": done[e.cluster][0],
+            "magnitude": done[e.cluster][1],
+        }
+        for e in examples
+    ]
     with out.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
         writer.writeheader()
@@ -100,6 +126,15 @@ def gcp_nl_scorer() -> Scorer:
 
     def score(text: str) -> Tuple[float, Optional[float]]:
         _, s, m = client.analyze_sentiment(text, language="en")
+        # The app client swallows every API error (quota, auth, timeout) and
+        # returns ("neutral", 0.0, None) so the pipeline keeps running. A real
+        # response always carries a magnitude, so None means "no answer":
+        # stop instead of caching a fake 0.0 for the rest of the run.
+        if m is None:
+            raise RuntimeError(
+                "Cloud NL returned no magnitude, so the call failed (check the "
+                "log above for quota or credentials). Scores so far are cached."
+            )
         return s, m
 
     return score

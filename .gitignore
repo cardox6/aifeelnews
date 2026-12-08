@@ -104,3 +104,4 @@ infra/.terraform.lock.hcl
 
 # Offline eval: NewsMTSC payloads contain publisher sentences
 evals/data/
+evals/results/cache/

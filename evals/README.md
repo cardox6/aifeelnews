@@ -33,7 +33,7 @@ python -m evals.run_eval report
 The first 5,000 sentiment units each month are free
 ([pricing](https://cloud.google.com/natural-language/pricing)). Check the
 billing console for this month's usage before running. A run that stops
-halfway resumes from `results/gcp_nl_<split>.csv` and is not billed again.
+halfway keeps every score it got (in `results/cache/`, flushed after each call) and a rerun only bills the sentences still missing. If a call fails, the script stops instead of saving a fake score.
 
 ## What gets committed
 

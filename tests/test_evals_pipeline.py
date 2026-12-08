@@ -115,3 +115,56 @@ def test_score_split_resumes_without_rescoring(tmp_path: Path) -> None:
     # The first sentence was already scored, so a rerun after a crash does
     # not pay for it again.
     assert len(calls) == 2
+
+
+def test_score_split_keeps_finished_scores_when_a_run_crashes(tmp_path: Path) -> None:
+    _write_split(tmp_path)
+    examples = load_split("test", root=tmp_path)
+    out = tmp_path / "scores.csv"
+    calls: list[str] = []
+
+    def flaky(text: str) -> tuple[float, float | None]:
+        calls.append(text)
+        if len(calls) == 2:
+            raise RuntimeError("quota exceeded")
+        return (0.3, 1.0)
+
+    try:
+        score_split(examples, flaky, out)
+    except RuntimeError:
+        pass
+
+    calls.clear()
+    score_split(examples, lambda t: (calls.append(t), (0.4, 1.0))[1], out)
+    # Only the sentence that crashed and the one never reached are scored
+    # again; the first sentence was saved before the crash.
+    assert len(calls) == 2
+
+
+def test_a_limited_rerun_does_not_discard_earlier_scores(tmp_path: Path) -> None:
+    _write_split(tmp_path)
+    examples = load_split("test", root=tmp_path)
+    out = tmp_path / "scores.csv"
+    score_split(examples, lambda t: (0.1, None), out)
+    score_split(examples[:1], lambda t: (0.9, None), out)
+
+    calls: list[str] = []
+    score_split(examples, lambda t: (calls.append(t), (0.2, None))[1], out)
+    assert calls == []  # everything was still cached
+
+
+def test_gcp_scorer_refuses_a_swallowed_api_error(monkeypatch) -> None:
+    """The app client returns ("neutral", 0.0, None) on any API error. The
+    eval must not save that as a real score."""
+    import pytest
+
+    import app.utils.gcp_nlp as gcp_nlp
+    from evals.run_eval import gcp_nl_scorer
+
+    class _Client:
+        def analyze_sentiment(self, text: str, language: str = "en"):
+            return ("neutral", 0.0, None)
+
+    monkeypatch.setattr(gcp_nlp, "GcpNlpClient", lambda: _Client())
+    with pytest.raises(RuntimeError, match="no magnitude"):
+        gcp_nl_scorer()("some sentence")
